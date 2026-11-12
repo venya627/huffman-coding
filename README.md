@@ -1,12 +1,6 @@
 # huffman
 
-A lossless file compression and decompression tool using Huffman coding, written entirely in C.
-
-## Implementation highlights
-
-**Package-merge algorithm** — code length assignment uses the package-merge algorithm, which guarantees an optimal length-limited canonical Huffman code.
-
-**Smart header selection** — the header encoding method is selected automatically based on the number of distinct symbols in the input file.
+A lossless file compression tool implementing [package-merge algorithm](https://en.wikipedia.org/wiki/Package-merge_algorithm), written entirely in C.
 
 ## Building
 
@@ -17,7 +11,7 @@ cmake -S . -B build
 cmake --build build
 ```
 
-The application and library binaries will be produced in the build directory.
+The application binary will be `build/app/huffman` and the library binary will be `build/core/libhuffman.a`
 
 ## Usage
 

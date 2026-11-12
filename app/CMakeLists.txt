@@ -1,3 +1,3 @@
-﻿add_executable(main "src/main.c")
-target_compile_features(main PRIVATE c_std_11)
-target_link_libraries(main PRIVATE huffman)
+﻿add_executable(app "src/main.c")
+target_link_libraries(app PRIVATE core)
+set_target_properties(app PROPERTIES OUTPUT_NAME "huffman")

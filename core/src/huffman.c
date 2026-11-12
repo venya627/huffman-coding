@@ -5,6 +5,7 @@
  * See the LICENSE file in the project root for more information.
  */
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <math.h>
 #include <stdint.h>
@@ -85,7 +86,11 @@ Given a sorted list of symbols by frequency and a maximum code length L:
 #define IO_BUFFER_SIZE 2048
 #define SIGNATURE_BYTES_COUNT 5
 
-typedef enum HeaderEncoding { ARRAY_HEADER, GROUPS_HEADER, PAIRS_HEADER } HeaderEncoding;
+typedef enum HeaderEncoding {
+    ARRAY_HEADER,
+    GROUPS_HEADER,
+    PAIRS_HEADER
+} HeaderEncoding;
 
 typedef struct Package {
     uint64_t weight;
@@ -169,7 +174,7 @@ static void symbols_sort(SymbolSet *symbols, uint32_t *frequencies, uint8_t i, u
 static void package_merge(SymbolSet *symbols, uint32_t *frequencies)
 {
     const uint8_t MAX_PACKAGES_PER_DEPTH = symbols->size - 1; // (2*N-1)/2
-    Package *packages = (Package *) malloc(MAX_PACKAGES_PER_DEPTH * LENGTH_LIMIT * sizeof(Package));
+    Package *packages = (Package *) malloc((MAX_PACKAGES_PER_DEPTH * LENGTH_LIMIT) * sizeof(Package));
 #define PACKAGE(d, p) packages[(d) * MAX_PACKAGES_PER_DEPTH + (p)]
     // Creating packages for depth 1
     for (uint16_t e = 0, p = 0; e + 1 < symbols->size; e += 2, p++) {
