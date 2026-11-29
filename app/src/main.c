@@ -17,21 +17,19 @@
     "Options:\n"                                                                                \
     " -f, --force          Force overwrite if a file with the same path as the output exists\n" \
     "                      Without this option, the program exits with an error in such case\n" \
-    " -d, --debug[=<file>] Debug mode\n"                                                        \
-    "                      Prints additional information about Huffman encoding/decoding\n"     \
-    "                      <file>: Path to the file where debug info will be written\n"         \
-    "                      If omitted, debug info is written to stderr\n"                       \
+    " -d, --debug          Prints additional information about Huffman encoding/decoding to\n"  \
+    "                      stdout\n"                                                            \
     " -h, --help           Prints this help message and exits\n"                                \
     "                      Can be used without providing any other arguments\n\n"               \
     "Arguments:\n"                                                                              \
     " <input>              Path to the input file\n"                                            \
     " <output>             Path to the output file\n"
 
+#define ENCODING_MODE 0
+#define DECODING_MODE 1
+
 int main(int argc, char **argv)
 {
-    const char *option;
-    FILE *logger;
-    int i = 1;
     unsigned char mode;
     unsigned char force = 0;
     if (argc == 1) {
@@ -39,9 +37,9 @@ int main(int argc, char **argv)
         return 1;
     }
     if (strcmp(argv[1], "encode") == 0) {
-        mode = 0;
+        mode = ENCODING_MODE;
     } else if (strcmp(argv[1], "decode") == 0) {
-        mode = 1;
+        mode = DECODING_MODE;
     } else if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
         fputs(HELP_MESSAGE, stdout);
         return 0;
@@ -49,46 +47,16 @@ int main(int argc, char **argv)
         fprintf(stderr, "Unrecognized command: '%s'\n", argv[1]);
         return 1;
     }
-    while (++i < argc && (option = argv[i])[0] == '-') {
+    int i = 2;
+    for (; i < argc && argv[i][0] == '-'; i++) {
+        char *option = argv[i];
         if (strcmp(option, "--force") == 0 || strcmp(option, "-f") == 0) {
             force = 1;
         } else if (strcmp(option, "--help") == 0 || strcmp(option, "-h") == 0) {
             fputs(HELP_MESSAGE, stdout);
             return 0;
-        } else if (strncmp(option, "--debug", 7) == 0) {
-            switch (option[7]) {
-                case '\0':
-                    set_logger(stderr);
-                    break;
-                case '=':
-                    logger = fopen(option + 8, "w");
-                    if (logger == NULL) {
-                        fprintf(stderr, "Unable to open the file from the debug option: '%s'\n", option);
-                        return 1;
-                    }
-                    set_logger(logger);
-                    break;
-                default:
-                    fprintf(stderr, "Unrecognized option: '%s'\n", option);
-                    return 1;
-            }
-        } else if (option[1] == 'd') {
-            switch (option[2]) {
-                case '\0':
-                    set_logger(stderr);
-                    break;
-                case '=':
-                    logger = fopen(option + 3, "w");
-                    if (logger == NULL) {
-                        fprintf(stderr, "Unable to open the file from the debug option: '%s'\n", option);
-                        return 1;
-                    }
-                    set_logger(logger);
-                    break;
-                default:
-                    fprintf(stderr, "Unrecognized option: '%s'\n", option);
-                    return 1;
-            }
+        } else if (strcmp(option, "--debug") == 0 || strcmp(option, "-d") == 0) {
+            set_logger(stdout);
         } else {
             fprintf(stderr, "Unrecognized option: '%s'\n", option);
             return 1;
@@ -98,8 +66,8 @@ int main(int argc, char **argv)
         fputs("Insufficient number of arguments\n", stderr);
         return 1;
     }
-    const char *input_path = option;
-    const char *output_path = argv[++i];
+    char *input_path = argv[i];
+    char *output_path = argv[i + 1];
     FILE *in = fopen(input_path, "rb");
     if (in == NULL) {
         fprintf(stderr, "Unable to open the input file: %s\n", input_path);
@@ -119,7 +87,7 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    ExitCode exit_code = mode == 0 ? huffman_encode(in, out) : huffman_decode(in, out);
+    ExitCode exit_code = mode == ENCODING_MODE ? huffman_encode(in, out) : huffman_decode(in, out);
     if (fclose(in)) {
         fputs("Could not close the input file\n", stderr);
         return 1;

@@ -6,9 +6,11 @@
  */
 
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <stdint.h>
+#include <sys/types.h>
 #include "huffman.h"
 
 /*
@@ -16,14 +18,18 @@ Header encoding
 
 	Encoding options:
 		- classic Huffman
-		- package-merge (for length-limited Huffman)
-			sacrifices some compression to reduce header size and improve practical runtime
+		- package-merge (length-limited Huffman)
 
-	Header options and header size (in bits) for N symbols used and max length L:
-		- canonical explicit tree (tree encoding only): 8 + 8 * N + N + (N - 1) = 10 * N + 7
-		- canonical symbol-length pairs: 8 + 8 * N + ceil(log2(L + 1)) * N = (8 + ceil(log2(L + 1))) * N + 8
-		- canonical grouped by lengths: 8 * L + 8 * N = 8 * (L + N)
-		- canonical array of lengths: 256 * ceil(log2(L + 1))
+	Header options and header size (in bits) for N symbols used and max
+	length L:
+		- canonical explicit tree (tree encoding only):
+		    8 + 8 * N + N + (N - 1) = 10 * N + 7
+		- canonical symbol-length pairs:
+		    8 + 8 * N + ceil(log2(L + 1)) * N = (8 + ceil(log2(L + 1))) * N + 8
+		- canonical grouped by lengths:
+		    8 * L + 8 * N = 8 * (L + N)
+		- canonical array of lengths:
+		    256 * ceil(log2(L + 1))
 
 	Explanations for header sizes:
 		- canonical explicit tree:
@@ -43,7 +49,8 @@ Header encoding
 		- canonical array of lengths:
 			ceil(log2(L + 1)) bits per symbol for all 256 alphabet entries
 
-	Using the equations and solving for the best encoding method results in this logic:
+	Using the equations and solving for the best encoding method results in
+	this logic:
 		if pure_huffman:
 			if N > 204:
 				use canonical_lengths_array
@@ -56,22 +63,23 @@ Header encoding
 		else:
 			use canonical_symbol_length_pairs
 
-Although in practice, only code length limits of the form 2^n-1 are useful, since for a given number of bits to
-encode lengths, you choose the largest limit that fits into those bits.
-
-This project implements only the length-constrained Huffman coding using package merge. The algorithm for package
-merge is described below.
+Although in practice, only code length limits of the form 2^n-1 are useful,
+since for a given number of bits to encode lengths, you choose the largest
+limit that fits into those bits.
 
 Given a sorted list of symbols by frequency and a maximum code length L:
     Step 1:
         - Start with depth d=1
         - The initial working list is the symbols array (d=0)
     Step 2:
-        - At depth d, create packages from the current working list, which is the sorted union of the original
-        symbols array and the packages from the previous depth (rather than materializing this union, a two-pointer merge is used for better space and time efficiency)
+        - At depth d, create packages from the current working list, which is
+        the sorted union of the original symbols array and the packages from
+        the previous depth (rather than materializing this union, a two-pointer
+        merge is used)
         - Pair the two smallest elements to form a package
         - Pair the next two smallest elements to form another package
-        - The weight of each package is the sum of the weights of the merged elements
+        - The weight of each package is the sum of the weights of the merged
+        elements
         - Continue until all elements have been processed
         - If there's an odd number of elements, omit the last one
     Step 3:
@@ -81,7 +89,18 @@ Given a sorted list of symbols by frequency and a maximum code length L:
         - The number of times a symbol appears is its assigned code length
 */
 
-#define VERSION 0
+// Planned to have major version 1 to be when I implement run-length encoding and dictionary
+// compression
+#define MAJOR_VERSION 0 // 0-1
+#define MINOR_VERSION 1 // 0-3
+
+/*
+Version history:
+Minor 1: Fixed a bug when calculating compressed header size for symbol-length pairs header method
+         Changed versioning approach
+         Added codes to debug information when decoding
+*/
+
 #define LENGTH_LIMIT 15
 #define IO_BUFFER_SIZE 2048
 #define SIGNATURE_BYTES_COUNT 5
@@ -174,11 +193,13 @@ static void symbols_sort(SymbolSet *symbols, uint32_t *frequencies, uint8_t i, u
 static void package_merge(SymbolSet *symbols, uint32_t *frequencies)
 {
     const uint8_t MAX_PACKAGES_PER_DEPTH = symbols->size - 1; // (2*N-1)/2
-    Package *packages = (Package *) malloc((MAX_PACKAGES_PER_DEPTH * LENGTH_LIMIT) * sizeof(Package));
+    Package *packages =
+        (Package *) malloc((MAX_PACKAGES_PER_DEPTH * LENGTH_LIMIT) * sizeof(Package));
 #define PACKAGE(d, p) packages[(d) * MAX_PACKAGES_PER_DEPTH + (p)]
     // Creating packages for depth 1
     for (uint16_t e = 0, p = 0; e + 1 < symbols->size; e += 2, p++) {
-        packages[p].weight = frequencies[symbols->array[e].symbol] + frequencies[symbols->array[e + 1].symbol];
+        packages[p].weight =
+            frequencies[symbols->array[e].symbol] + frequencies[symbols->array[e + 1].symbol];
         packages[p].left = e;
         packages[p].right = e + 1;
         packages[p].is_left_element = 1;
@@ -190,17 +211,19 @@ static void package_merge(SymbolSet *symbols, uint32_t *frequencies)
         uint8_t next_depth_packages_count = (symbols->size + packages_count) / 2;
         for (uint16_t i = 0, e = 0, p = 0; i < next_depth_packages_count; i++) {
             // Notice that this implementation chooses packages over elements in tiebreakers
-            if (e + 1 < symbols->size && frequencies[symbols->array[e + 1].symbol] < PACKAGE(d, p).weight) {
+            if (e + 1 < symbols->size &&
+                frequencies[symbols->array[e + 1].symbol] < PACKAGE(d, p).weight) {
                 // e1 <= e2 < p1 <= p2, merge e1 and e2
-                PACKAGE(d + 1, i).weight =
-                    frequencies[symbols->array[e].symbol] + frequencies[symbols->array[e + 1].symbol];
+                PACKAGE(d + 1, i).weight = frequencies[symbols->array[e].symbol] +
+                                           frequencies[symbols->array[e + 1].symbol];
                 PACKAGE(d + 1, i).left = e;
                 PACKAGE(d + 1, i).right = e + 1;
                 PACKAGE(d + 1, i).is_left_element = 1;
                 PACKAGE(d + 1, i).is_right_element = 1;
                 e += 2;
             } else if (p + 1 < packages_count &&
-                       (e >= symbols->size || frequencies[symbols->array[e].symbol] >= PACKAGE(d, p + 1).weight)) {
+                       (e >= symbols->size ||
+                        frequencies[symbols->array[e].symbol] >= PACKAGE(d, p + 1).weight)) {
                 // p1 <= p2 <= e1 <= e2 or all elements have already been packaged, merge p1 and p2
                 PACKAGE(d + 1, i).weight = PACKAGE(d, p).weight + PACKAGE(d, p + 1).weight;
                 PACKAGE(d + 1, i).left = p;
@@ -210,7 +233,8 @@ static void package_merge(SymbolSet *symbols, uint32_t *frequencies)
                 p += 2;
             } else {
                 // e1 < p2 && e2 >= p1, merge e1 and p1
-                PACKAGE(d + 1, i).weight = frequencies[symbols->array[e].symbol] + PACKAGE(d, p).weight;
+                PACKAGE(d + 1, i).weight =
+                    frequencies[symbols->array[e].symbol] + PACKAGE(d, p).weight;
                 PACKAGE(d + 1, i).left = e;
                 PACKAGE(d + 1, i).right = p;
                 PACKAGE(d + 1, i).is_left_element = 1;
@@ -257,12 +281,13 @@ static void package_merge(SymbolSet *symbols, uint32_t *frequencies)
     free(packages);
 }
 
-static Symbol *decode_symbol(SymbolSet *symbols, CodeLengthDescription *lengths, uint32_t bit_buffer, uint8_t limit)
+static Symbol *decode_symbol(SymbolSet *symbols, CodeLengthDescription *lengths,
+                             uint32_t bit_buffer, uint8_t limit)
 {
     for (uint8_t l = 0; l < limit; l++) {
         uint16_t bits = bit_buffer >> (32 - l - 1);
-        // Code must be greater than or equal to the first canonical code of this length and smaller than or equal
-        // to the last canonical code of this length
+        // Code must be greater than or equal to the first canonical code of this length and
+        // smaller than or equal to the last canonical code of this length
         if (lengths[l].count != 0 && bits >= lengths[l].base_code &&
             bits <= lengths[l].base_code + lengths[l].count - 1) {
             return symbols->array + lengths[l].base_index + bits - lengths[l].base_code;
@@ -303,7 +328,6 @@ void set_logger(FILE *file)
 ExitCode huffman_encode(FILE *input, FILE *output)
 {
     uint8_t read_buffer[IO_BUFFER_SIZE];
-    uint64_t source_file_size = 0;
     uint32_t frequencies[256] = { 0 };
     uint16_t bytes_read;
     while (!feof(input)) {
@@ -315,15 +339,15 @@ ExitCode huffman_encode(FILE *input, FILE *output)
             frequencies[read_buffer[ri]]++;
         }
     }
+    uint64_t source_file_size = ftell(input);
+    if (source_file_size == 0) {
+        return EMPTY_FILE;
+    }
     SymbolSet symbols = { 0 };
     for (uint16_t i = 0; i < 256; i++) {
         if (frequencies[i] > 0) {
             symbols.array[symbols.size++].symbol = i;
-            source_file_size += frequencies[i];
         }
-    }
-    if (symbols.size == 0) {
-        return EMPTY_FILE;
     }
     symbols_sort(&symbols, frequencies, 0, symbols.size - 1, &compare_frequency);
     package_merge(&symbols, frequencies);
@@ -333,7 +357,8 @@ ExitCode huffman_encode(FILE *input, FILE *output)
     uint64_t compressed_size_bits = 0;
     uint16_t header_size_bits;
     for (uint16_t i = 0; i < symbols.size; i++) {
-        compressed_size_bits += (uint64_t) symbols.array[i].code_length * frequencies[symbols.array[i].symbol];
+        compressed_size_bits +=
+            (uint64_t) symbols.array[i].code_length * frequencies[symbols.array[i].symbol];
     }
     if (symbols.size > 113) { // These are the derivations from the documentation
         header = ARRAY_HEADER;
@@ -343,7 +368,7 @@ ExitCode huffman_encode(FILE *input, FILE *output)
         header_size_bits = 8 * (SIGNATURE_BYTES_COUNT + LENGTH_LIMIT + symbols.size);
     } else {
         header = PAIRS_HEADER;
-        header_size_bits = SIGNATURE_BYTES_COUNT + 12 * symbols.size + 8;
+        header_size_bits = 8 * SIGNATURE_BYTES_COUNT + 12 * symbols.size + 8;
     }
     uint64_t compressed_file_size = (header_size_bits + compressed_size_bits + 7) / 8;
     if (compressed_file_size >= source_file_size) {
@@ -363,8 +388,10 @@ ExitCode huffman_encode(FILE *input, FILE *output)
     uint16_t wi = SIGNATURE_BYTES_COUNT; // Past the signature
     uint32_t bit_buffer = 0;
     uint8_t bit_buffer_size = 0;
-    // .huff file format: 'HUFF' vvv ppp hh
-    // v is for version control, p is for padding bits in the last byte, h is for header encoding method
+    // .huff file format: 'HUFF' Vvv ppp hh
+    // V is major version, v is minor version
+    // p is for padding bits in the last byte
+    // h is for header encoding method
     write_buffer[0] = 'H';
     write_buffer[1] = 'U';
     write_buffer[2] = 'F';
@@ -376,7 +403,8 @@ ExitCode huffman_encode(FILE *input, FILE *output)
     } else if (header == GROUPS_HEADER) {
         uint8_t length = 1;
         uint16_t temp_index = wi++;
-        uint8_t count = 0; // Only length 8 can contain all 256 symbols, but we do not compress in this case
+        uint8_t count = 0;
+        // Only length 8 can contain all 256 symbols, but we do not compress in this case
         for (uint16_t i = 0; i < symbols.size;) {
             if (symbols.array[i].code_length == length) {
                 write_buffer[wi++] = symbols.array[i].symbol;
@@ -395,21 +423,24 @@ ExitCode huffman_encode(FILE *input, FILE *output)
             length++;
         }
     } else {
-        write_buffer[wi++] =
-            symbols.size - 1; // Remap 1-256 to 0-255 since if N=0 it is an empty file and no compression is needed
+        // Remap 1-256 to 0-255 since if N=0 it is an empty file and no compression is needed
+        write_buffer[wi++] = symbols.size - 1;
         for (uint16_t i = 0; i < symbols.size; i++) {
             write_buffer[wi++] = symbols.array[i].symbol;
         }
         for (uint16_t i = 0;; i += 2) {
-            if (i == symbols.size) { // If N is even, the loop stops here
+            // If N is even, the loop stops here
+            if (i == symbols.size) {
                 break;
             }
-            if (i == symbols.size - 1) { // If N is odd, the last code length is saved into the bit buffer
+            // If N is odd, the last code length is saved into the bit buffer
+            if (i == symbols.size - 1) {
                 bit_buffer = (uint32_t) symbols.array[i].code_length << 28;
                 bit_buffer_size = 4;
                 break;
             }
-            write_buffer[wi++] = symbols.array[i].code_length << 4 | symbols.array[i + 1].code_length;
+            write_buffer[wi++] = symbols.array[i].code_length << 4 |
+                                 symbols.array[i + 1].code_length;
         }
     }
     if (fseek(input, 0, SEEK_SET)) {
@@ -422,11 +453,14 @@ ExitCode huffman_encode(FILE *input, FILE *output)
         }
         for (uint16_t ri = 0; ri < bytes_read; ri++) {
             uint8_t symbol = read_buffer[ri];
-            // This preserves the order of the constructed codes; writes most significant byte to least significant byte
-            bit_buffer |= (uint32_t) codebook[symbol].bits << (32 - bit_buffer_size - codebook[symbol].length);
+            // This preserves the order of the constructed codes; writes most significant byte to
+            // least significant byte
+            bit_buffer |= (uint32_t) codebook[symbol].bits
+                          << (32 - bit_buffer_size - codebook[symbol].length);
             bit_buffer_size += codebook[symbol].length;
             while (bit_buffer_size >= 8) {
-                write_buffer[wi++] = bit_buffer >> 24; // Grabs the most significant byte
+                // Grabs the most significant byte
+                write_buffer[wi++] = bit_buffer >> 24;
                 bit_buffer <<= 8;
                 bit_buffer_size -= 8;
                 if (wi == IO_BUFFER_SIZE) {
@@ -439,11 +473,12 @@ ExitCode huffman_encode(FILE *input, FILE *output)
         }
     }
     // Flush the control byte and any remaining bits
-    uint8_t control_byte = VERSION << 5 | header;
+    uint8_t control_byte = (MAJOR_VERSION << 2 | MINOR_VERSION) << 5 | header;
     uint8_t padding_bits_count = 0;
     if (bit_buffer_size != 0) {
         write_buffer[wi++] = bit_buffer >> 24;
-        padding_bits_count = 8 - bit_buffer_size; // Bit buffer size never exceeds 7 here
+        // Bit buffer size never exceeds 7 here
+        padding_bits_count = 8 - bit_buffer_size;
         control_byte |= padding_bits_count << 2;
     }
     if (wi != 0) {
@@ -453,28 +488,30 @@ ExitCode huffman_encode(FILE *input, FILE *output)
     }
     fseek(output, 4, SEEK_SET);
     fputc(control_byte, output);
-    if (logger != NULL) { // Debug mode
+    // Debug mode
+    if (logger != NULL) {
         fprintf(logger,
-                "Version: 1.%u\n"
+                "Library version: %u.%u\n"
                 "Number of padding bits: %hhu\n"
                 "Header encoding method: %u\n"
-                "Source file size (bytes): %llu\n"
-                "Compressed file size (bytes): %llu\n"
+                "Source file size (bytes): %lu\n"
+                "Compressed file size (bytes): %lu\n"
                 "Header size (bits): %hu\n"
-                "Compressed data size (bits): %llu\n"
-                "Theoretical compressed data size (bits): %llu\n"
+                "Compressed data size (bits): %lu\n"
+                "Theoretical compressed data size (bits): %lu\n"
                 "Distinct symbols count: %hu\n",
-                VERSION, padding_bits_count, header, source_file_size, compressed_file_size, header_size_bits,
-                compressed_size_bits, compute_theoretical_data_compression(frequencies, source_file_size),
-                symbols.size);
+                MAJOR_VERSION, MINOR_VERSION, padding_bits_count, header, source_file_size,
+                compressed_file_size, header_size_bits, compressed_size_bits,
+                compute_theoretical_data_compression(frequencies, source_file_size), symbols.size);
         if (ferror(logger)) {
             return IO_ERROR;
         }
-        char buf[LENGTH_LIMIT + 1];
         for (uint16_t i = 0; i < symbols.size; i++) {
+            char buf[LENGTH_LIMIT + 1];
             uint8_t s = symbols.array[i].symbol;
-            fprintf(logger, "Symbol: 0x%hhX, frequency: %u, code length: %hhu, code: %s\n", s, frequencies[s],
-                    codebook[s].length, code_to_string(codebook[s].bits, codebook[s].length, buf));
+            fprintf(logger, "Symbol: 0x%02hhX, frequency: %u, code length: %hhu, code: %s\n", s,
+                    frequencies[s], codebook[s].length,
+                    code_to_string(codebook[s].bits, codebook[s].length, buf));
             if (ferror(logger)) {
                 return IO_ERROR;
             }
@@ -500,9 +537,11 @@ ExitCode huffman_decode(FILE *input, FILE *output)
         return INVALID_FILE_FORMAT;
     }
     uint8_t version = read_buffer[4] >> 5;
+    uint8_t major_version = version >> 2;
+    uint8_t minor_version = version & 0x03;
     uint8_t padding_bits_count = read_buffer[4] >> 2 & 0x07;
     HeaderEncoding header = read_buffer[4] & 0x03;
-    if (version != VERSION) {
+    if (major_version > MAJOR_VERSION) { // Backwards compatible
         return UNSUPPORTED_VERSION;
     }
     SymbolSet symbols = { 0 };
@@ -559,7 +598,8 @@ ExitCode huffman_decode(FILE *input, FILE *output)
                 }
                 if (i == symbols.size - 1) { // If N is odd
                     symbols.array[i].code_length = read_buffer[ri] >> 4;
-                    bit_buffer = (uint32_t) (read_buffer[ri++] & 0x0F) << 28; // Save lower 4 bits to the bit buffer
+                    // Save lower 4 bits to the bit buffer
+                    bit_buffer = (uint32_t) (read_buffer[ri++] & 0x0F) << 28;
                     bit_buffer_size += 4;
                     break;
                 }
@@ -571,7 +611,7 @@ ExitCode huffman_decode(FILE *input, FILE *output)
             return INVALID_FILE_FORMAT;
     }
     // Reconstructing the canonical codes
-    CodeLengthDescription lengths[LENGTH_LIMIT] = { 0 };
+    CodeLengthDescription lengths[LENGTH_LIMIT] = { 0 }; // Remap: index = length - 1
     Code previous = { 0, symbols.array[0].code_length };
     lengths[symbols.array[0].code_length - 1].count = 1;
     for (uint16_t i = 1; i < symbols.size; i++) {
@@ -618,8 +658,8 @@ ExitCode huffman_decode(FILE *input, FILE *output)
                     // Drain the bit buffer
                     while (bit_buffer_size != 0) {
                         // Bit buffer size is always smaller than LENGTH_LIMIT here
-                        Symbol *symbol = decode_symbol(&symbols, lengths, bit_buffer, bit_buffer_size);
-                        WRITE_SYMBOL(symbol);
+                        Symbol *s = decode_symbol(&symbols, lengths, bit_buffer, bit_buffer_size);
+                        WRITE_SYMBOL(s);
                     }
                     if (wi != 0) {
                         if (fwrite(write_buffer, 1, wi, output) < wi) {
@@ -629,20 +669,25 @@ ExitCode huffman_decode(FILE *input, FILE *output)
                     }
                     if (logger != NULL) { // Debug mode
                         fprintf(logger,
-                                "Version: 1.%hhu\n"
+                                "Library version: %hhu.%hhu\n"
                                 "Number of padding bits: %hhu\n"
                                 "Header encoding method: %hhu\n"
-                                "Encoded file size (bytes): %llu\n"
-                                "Decompressed file size (bytes): %llu\n"
+                                "Encoded file size (bytes): %lu\n"
+                                "Decompressed file size (bytes): %lu\n"
                                 "Distinct symbols count: %hu\n",
-                                version, padding_bits_count, header, source_file_size, decompressed_file_size,
-                                symbols.size);
+                                major_version, minor_version, padding_bits_count, header,
+                                source_file_size, decompressed_file_size, symbols.size);
                         if (ferror(logger)) {
                             return IO_ERROR;
                         }
                         for (uint16_t i = 0; i < symbols.size; i++) {
-                            fprintf(logger, "Symbol: 0x%hhX, code length: %hhu\n", symbols.array[i].symbol,
-                                    symbols.array[i].code_length);
+                            char buf[LENGTH_LIMIT + 1];
+                            Symbol s = symbols.array[i];
+                            fprintf(logger, "Symbol: 0x%02hhX, code length: %hhu, code: %s\n",
+                                    s.symbol, s.code_length,
+                                    code_to_string(lengths[s.code_length - 1].base_code + i -
+                                                       lengths[s.code_length - 1].base_index,
+                                                   s.code_length, buf));
                             if (ferror(logger)) {
                                 return IO_ERROR;
                             }

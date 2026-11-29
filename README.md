@@ -17,7 +17,7 @@ The application binary will be `build/app/huffman` and the library binary will b
 
 ```
 Usage:
- huffman <command> [options] <input> [output]
+ huffman <command> [options] <input> <output>
 
 Commands:
  encode               Encode the input file
@@ -26,9 +26,8 @@ Commands:
 Options:
  -f, --force          Force overwrite if a file with the same path as the output exists
                       Without this option, the program exits with an error in such case
- -d, --debug[=<file>] Prints additional information about Huffman encoding/decoding
-                      <file>: Path to the file where debug info will be written
-                      If omitted, debug info is written to stderr
+ -d, --debug          Prints additional information about Huffman encoding/decoding to
+                      stdout
  -h, --help           Prints this help message and exits
                       Can be used without providing any other arguments
 
